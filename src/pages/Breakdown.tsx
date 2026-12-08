@@ -2,7 +2,7 @@ import { useRef, useState } from "react";
 import { ListChecks, Plus, Sparkles, Upload, X } from "lucide-react";
 import { uid, useStore } from "../store";
 import type { Availability, Deadline } from "../types";
-import { MAX_STEPS, planFromBrief, targetSteps, type Plan, type PlanStep } from "../lib/planner";
+import { fitToDay, planFromBrief, type Plan, type PlanStep } from "../lib/planner";
 import { pdfToText } from "../lib/pdf";
 import { aiPlan } from "../lib/ai";
 import { addDays, dayKey, fmtDate, fromDayKey, scheduleSteps } from "../lib/dates";
@@ -59,7 +59,7 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
   const generate = () => {
     setError("");
     setByAI(false);
-    setPlan(planFromBrief(text, { target: targetSteps(workDaysCount()) }));
+    setPlan(planFromBrief(text, { hoursPerDay: av.hoursPerDay }));
   };
 
   const generateAI = async () => {
@@ -69,12 +69,12 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
     const from = fromDayKey(start);
     const to = new Date(due);
     const workDays = workDaysCount();
-    const target = targetSteps(workDays);
     try {
-      setPlan(await aiPlan(state.ai, text, { start: from, due: to, hoursAvailable: workDays * av.hoursPerDay, workDays, targetSteps: target }));
+      const p = await aiPlan(state.ai, text, { start: from, due: to, hoursAvailable: workDays * av.hoursPerDay, workDays, hoursPerDay: av.hoursPerDay });
+      setPlan({ ...p, steps: fitToDay(p.steps, av.hoursPerDay) }); // in case the model still made a step too long
       setByAI(true);
     } catch (e) {
-      setPlan(planFromBrief(text, { target }));
+      setPlan(planFromBrief(text, { hoursPerDay: av.hoursPerDay }));
       setByAI(false);
       setError(`AI couldn't build the plan: ${(e as Error).message} This plan was built offline instead.`);
     } finally {
@@ -122,7 +122,7 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
       {!plan ? (
         <>
           <p className="muted small">
-            Upload or paste the brief. You'll get small steps spread across the days you can work, each with its own mini-deadline, plus links to learn the concepts involved. Steps say what to work on, never how to solve it.
+            Upload or paste the brief. You'll get a step-by-step process spread across the days you can work, with no step longer than your hours a day, plus links to learn the concepts involved. Steps say what to work on, never how to solve it.
           </p>
           <div className="row">
             <button onClick={() => fileRef.current?.click()}>
@@ -204,7 +204,7 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
                     <span>by {fmtDate(s.due)}</span>
                     <label className="row" style={{ gap: 4 }}>
                       ~
-                      <input type="number" min={0.5} step={0.5} value={s.effortHours} onChange={(e) => editStep(i, { effortHours: Math.max(0.5, Number(e.target.value) || 1) })} style={{ width: 64, padding: "2px 6px" }} />h
+                      <input type="number" min={0.5} max={av.hoursPerDay} step={0.5} value={s.effortHours} onChange={(e) => editStep(i, { effortHours: Math.min(av.hoursPerDay, Math.max(0.5, Number(e.target.value) || 1)) })} style={{ width: 64, padding: "2px 6px" }} title={`At most ${av.hoursPerDay}h, the hours you can work in a day`} />h
                     </label>
                     {s.concepts.length > 0 && <span>review: {s.concepts.join(", ")}</span>}
                   </div>
@@ -215,7 +215,7 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
               </div>
             ))}
           </div>
-          {plan.steps.length < MAX_STEPS && (
+          {(
             <button
               className="ghost sm"
               style={{ alignSelf: "flex-start" }}

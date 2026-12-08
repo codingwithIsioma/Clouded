@@ -131,16 +131,16 @@ Reply with only a JSON object, no other text:
   "concepts": ["key technical concepts the brief relies on"]
 }
 
-Steps: break the work into small mini-steps, each about 30 minutes to 2 hours, in the order the student should do them. Aim for the number of steps given below (more is fine if the work needs it, never more than 30). Spread the work out rather than bundling it: split each task or part of the brief into its own steps (for example a first rough version, then finishing and checking it). Before the steps that use an unfamiliar concept, add a short "Learn: <concept>" step. Start with reading and understanding the brief, and end with testing, preparing deliverables and submitting. effortHours is a realistic estimate in half hours (0.5 to 4) and the total should fit the hours available.
+Steps: as many as the work needs (there is no fixed number), in the order the student should do them. Start with understanding the brief and end with checking requirements and submitting. Use the brief's own tasks and parts where it has them. effortHours is a realistic estimate in half hours. No single step may be longer than the hours the student can work per day (given below): split bigger pieces of work into consecutive steps instead.
 Requirements: everything the brief says must, should or must be submitted (deliverables such as a repo link, screenshots or a README). At most 20.
 Concepts: short, searchable names like "IAM roles" or "Docker volumes" (include the product, e.g. "Kubernetes Service" rather than just "Service"), at most 10.`;
 
-export async function aiPlan(ai: AISettings, brief: string, ctx: { start: Date; due: Date; hoursAvailable: number; workDays: number; targetSteps: number }): Promise<Plan> {
+export async function aiPlan(ai: AISettings, brief: string, ctx: { start: Date; due: Date; hoursAvailable: number; workDays: number; hoursPerDay: number }): Promise<Plan> {
   const user = `Start date: ${ctx.start.toDateString()}
 Due: ${ctx.due.toString()}
 Days the student can work before the due date: ${ctx.workDays}
+Hours the student can work per day: ${ctx.hoursPerDay} (no step may be longer than this)
 Hours available in total: about ${Math.round(ctx.hoursAvailable)}
-Aim for about ${ctx.targetSteps} steps.
 
 Assignment brief:
 """
@@ -153,7 +153,7 @@ ${brief.slice(0, 30_000)}
         title: str(s?.title, 120),
         focus: str(s?.focus, 500),
         concepts: strs(s?.concepts, 4, 60),
-        effortHours: Math.min(4, Math.max(0.5, Math.round((Number(s?.effortHours) || 1) * 2) / 2)),
+        effortHours: Math.min(24, Math.max(0.5, Math.round((Number(s?.effortHours) || 1) * 2) / 2)),
       }))
       .filter((s) => s.title)
       .slice(0, MAX_STEPS);

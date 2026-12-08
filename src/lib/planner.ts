@@ -73,69 +73,56 @@ const conceptsIn = (s: string, all: string[]) => all.filter((c) => s.toLowerCase
 
 const shorten = (s: string, n = 70) => (s.length > n ? s.slice(0, n).replace(/\s+\S*$/, "") + "…" : s);
 
-/** How many steps to aim for: about one and a half per day you can work, between 6 and 24. */
-export const targetSteps = (workDays: number) => Math.min(24, Math.max(6, Math.round(workDays * 1.5)));
-export const MAX_STEPS = 30;
+/** A safety limit on AI replies only; plans aren't otherwise capped. */
+export const MAX_STEPS = 60;
 
 /**
- * Breaks a brief into small steps (mostly 30–90 minutes), spread over the time you have.
- * `target` is a soft goal for the number of steps; see targetSteps().
+ * Splits any step longer than the hours you can work in a day into consecutive parts,
+ * so no single step asks for more time than one day has.
  */
-export function planFromBrief(text: string, opts: { target?: number } = {}): Plan {
-  const target = Math.min(MAX_STEPS, Math.max(6, opts.target ?? 10));
+export function fitToDay(steps: PlanStep[], hoursPerDay: number): PlanStep[] {
+  const max = Math.max(0.5, hoursPerDay);
+  return steps.flatMap((s) => {
+    const hours = Math.max(0.5, s.effortHours || 1);
+    if (hours <= max) return [{ ...s, effortHours: hours }];
+    const n = Math.ceil(hours / max);
+    const each = Math.min(max, Math.max(0.5, Math.round((hours / n) * 2) / 2));
+    return Array.from({ length: n }, (_, i) => ({
+      ...s,
+      title: `${s.title} (part ${i + 1} of ${n})`,
+      focus: i === 0 ? s.focus : i === n - 1 ? `Finish this off and check it against the brief. ${s.focus}` : `Keep going. ${s.focus}`,
+      effortHours: each,
+    }));
+  });
+}
+
+export function planFromBrief(text: string, opts: { hoursPerDay?: number } = {}): Plan {
   const requirements = extractRequirements(text);
   const concepts = findConcepts(text);
   const tasks = findTasks(text);
   const title = shorten(lines(text)[0] ?? "Assignment", 80);
-  const deliverables = requirements.filter((r) => r.kind === "deliverable");
 
-  const before: PlanStep[] = [
-    { title: "Read the brief end to end", focus: "Read it once without stopping, then again slowly. Mark every place it asks you to build, write or submit something.", concepts: [], effortHours: 0.5 },
-    { title: "List what's required and what's unclear", focus: "Go through the requirements checklist. Write down anything you don't understand yet and the questions you need answered.", concepts: [], effortHours: 0.5 },
-    ...concepts.slice(0, 6).map((c) => ({
-      title: `Learn: ${c}`,
-      focus: `Use the learning links for ${c}. Then explain it back in your own words: what it is, why it exists, and where it fits in this assignment.`,
-      concepts: [c],
-      effortHours: 1,
-    })),
-    { title: "Sketch your approach", focus: "Draw how the pieces connect and decide the order you'll build them in. Note what \u201cdone\u201d looks like for each part.", concepts: [], effortHours: 0.5 },
-    { title: "Set up your environment", focus: "Create the project folder or repository and check that the tools and accounts you'll need are working.", concepts: [], effortHours: 0.5 },
+  // Work steps: one per task in the brief if it has them, otherwise one per "must" line.
+  const source = tasks.length >= 2 ? tasks : requirements.filter((r) => r.kind === "must").map((r) => r.text);
+  const work: PlanStep[] = source.length
+    ? source.map((t) => ({
+        title: `Work on: ${shorten(t, 60)}`,
+        focus: `Focus on what the brief asks for here: \u201c${shorten(t, 160)}\u201d. Decide what \u201cdone\u201d looks like before you start.`,
+        concepts: conceptsIn(t, concepts).slice(0, 4),
+        effortHours: 2.5,
+      }))
+    : [
+        { title: "Work through the core of the assignment", focus: "Tackle the main thing the brief asks you to build or answer.", concepts: concepts.slice(0, 3), effortHours: 3 },
+        { title: "Finish the remaining parts", focus: "Cover everything else the brief mentions, including any 'should' items.", concepts: concepts.slice(3, 6), effortHours: 3 },
+      ];
+
+  const steps: PlanStep[] = [
+    { title: "Read the brief and list what it asks for", focus: "Go through the requirements checklist. Mark anything you don't understand yet and note questions to ask.", concepts: [], effortHours: 1 },
+    { title: "Review the concepts involved", focus: concepts.length ? "Refresh these topics before you build, using the links under Concepts to review. Try explaining each one back in your own words." : "Identify the tools and ideas this assignment relies on and refresh them.", concepts: concepts.slice(0, 6), effortHours: 1.5 },
+    { title: "Plan your approach and set up", focus: "Sketch how the pieces connect and what order you'll build them in. Set up your project folder and tools.", concepts: [], effortHours: 1 },
+    ...work,
+    { title: "Check your work against the brief", focus: "Tick off every requirement and re-read any grading criteria. Test that everything works end to end.", concepts: [], effortHours: 1 },
+    { title: "Prepare deliverables and submit", focus: "Gather the screenshots, links and write-ups the brief asks for, and submit before the deadline.", concepts: [], effortHours: 1 },
   ];
-  const after: PlanStep[] = [
-    { title: "Test everything end to end", focus: "Run through the whole thing as if you were the marker. Fix anything that doesn't work before moving on.", concepts: [], effortHours: 1 },
-    ...(deliverables.length
-      ? [{ title: "Prepare the deliverables", focus: `Gather what the brief asks you to hand in: ${deliverables.slice(0, 4).map((d) => `\u201c${shorten(d.text, 80)}\u201d`).join(" · ")}.`, concepts: [], effortHours: 1 }]
-      : []),
-    { title: "Check against the brief and submit", focus: "Tick off every requirement, re-read any grading criteria, then submit before the deadline.", concepts: [], effortHours: 0.5 },
-  ];
-
-  // The work itself: the brief's own tasks if it has them, otherwise its "must" lines.
-  const source = (tasks.length >= 2 ? tasks : requirements.filter((r) => r.kind === "must").map((r) => r.text)).slice(0, 14);
-  const room = Math.max(2, target - before.length - after.length);
-  const work: PlanStep[] = [];
-  if (source.length) {
-    // Give each task a "start" and a "finish" step, unless the brief has so many tasks that would be too many steps.
-    const split = source.length <= 8 || room >= source.length * 2;
-    for (const t of source) {
-      const cs = conceptsIn(t, concepts).slice(0, 4);
-      if (split) {
-        work.push(
-          { title: `Start: ${shorten(t, 60)}`, focus: `Get a first rough version of this part working: \u201c${shorten(t, 140)}\u201d. Don't polish yet.`, concepts: cs, effortHours: 1 },
-          { title: `Finish and check: ${shorten(t, 50)}`, focus: "Complete this part, test it, and compare it against what the brief asks for.", concepts: cs, effortHours: 1 },
-        );
-      } else {
-        work.push({ title: `Work on: ${shorten(t, 60)}`, focus: `Focus on what the brief asks for here: \u201c${shorten(t, 140)}\u201d. Decide what \u201cdone\u201d looks like before you start.`, concepts: cs, effortHours: 1.5 });
-      }
-    }
-  } else {
-    const generic = [
-      { title: "Build a first rough version", focus: "Get the main thing the brief asks for working end to end, even if it's rough." },
-      { title: "Fill in the missing parts", focus: "Add everything else the brief mentions, one requirement at a time." },
-      { title: "Handle the 'should' items", focus: "Look at the optional and recommended items and do the ones you have time for." },
-      { title: "Tidy up and document", focus: "Clean up what you built and write down how it works while it's fresh." },
-    ];
-    for (const g of generic.slice(0, Math.min(generic.length, room))) work.push({ ...g, concepts: concepts.slice(0, 3), effortHours: 1.5 });
-  }
-
-  return { title, summary: "", steps: [...before, ...work, ...after].slice(0, MAX_STEPS), requirements, concepts };
+  return { title, summary: "", steps: opts.hoursPerDay ? fitToDay(steps, opts.hoursPerDay) : steps, requirements, concepts };
 }
