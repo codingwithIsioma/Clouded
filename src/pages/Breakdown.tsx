@@ -2,11 +2,12 @@ import { useRef, useState } from "react";
 import { ListChecks, Plus, Sparkles, Upload, X } from "lucide-react";
 import { uid, useStore } from "../store";
 import type { Availability, Deadline } from "../types";
-import { planFromBrief, type Plan, type PlanStep } from "../lib/planner";
+import { MAX_STEPS, planFromBrief, targetSteps, type Plan, type PlanStep } from "../lib/planner";
 import { pdfToText } from "../lib/pdf";
 import { aiPlan } from "../lib/ai";
 import { addDays, dayKey, fmtDate, fromDayKey, scheduleSteps } from "../lib/dates";
-import { Field, Modal, toLocalInput } from "../ui";
+import { Field, Modal, toLocalInput, toast } from "../ui";
+import { ConceptLinks, addToVault, linksFor, type LinkPick } from "./Learn";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -21,6 +22,14 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
   const [error, setError] = useState("");
   const [plan, setPlan] = useState<Plan | null>(null);
   const [byAI, setByAI] = useState(false);
+  const [picked, setPicked] = useState<Map<string, LinkPick>>(new Map());
+  const togglePick = (p: LinkPick) =>
+    setPicked((m) => {
+      const n = new Map(m);
+      if (n.has(p.link.url)) n.delete(p.link.url);
+      else n.set(p.link.url, p);
+      return n;
+    });
   const fileRef = useRef<HTMLInputElement>(null);
 
   const onFile = async (f: File | undefined) => {
@@ -39,10 +48,18 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
     }
   };
 
+  const workDaysCount = () => {
+    const from = fromDayKey(start);
+    const to = new Date(due);
+    let n = 0;
+    for (let d = new Date(from); d <= to; d = new Date(d.getTime() + 86_400_000)) if (av.days.includes(d.getDay())) n++;
+    return n;
+  };
+
   const generate = () => {
     setError("");
     setByAI(false);
-    setPlan(planFromBrief(text));
+    setPlan(planFromBrief(text, { target: targetSteps(workDaysCount()) }));
   };
 
   const generateAI = async () => {
@@ -51,13 +68,13 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
     setBusy("Asking AI… this can take up to a minute");
     const from = fromDayKey(start);
     const to = new Date(due);
-    let workDays = 0;
-    for (let d = new Date(from); d <= to; d = new Date(d.getTime() + 86_400_000)) if (av.days.includes(d.getDay())) workDays++;
+    const workDays = workDaysCount();
+    const target = targetSteps(workDays);
     try {
-      setPlan(await aiPlan(state.ai, text, { start: from, due: to, hoursAvailable: workDays * av.hoursPerDay }));
+      setPlan(await aiPlan(state.ai, text, { start: from, due: to, hoursAvailable: workDays * av.hoursPerDay, workDays, targetSteps: target }));
       setByAI(true);
     } catch (e) {
-      setPlan(planFromBrief(text));
+      setPlan(planFromBrief(text, { target }));
       setByAI(false);
       setError(`AI couldn't build the plan: ${(e as Error).message} This plan was built offline instead.`);
     } finally {
@@ -68,6 +85,7 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
   const editStep = (i: number, patch: Partial<PlanStep>) => plan && setPlan({ ...plan, steps: plan.steps.map((s, j) => (j === i ? { ...s, ...patch } : s)) });
 
   const dueDate = new Date(due);
+  const planConcepts = plan ? [...new Map([...plan.concepts, ...plan.steps.flatMap((s) => s.concepts)].map((c) => [c.toLowerCase(), c])).values()].slice(0, 20) : [];
   const scheduled = plan ? scheduleSteps(plan.steps, fromDayKey(start), dueDate, av) : null;
 
   const save = () => {
@@ -90,7 +108,12 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
       createdAt: new Date().toISOString(),
     };
     if ("Notification" in window && Notification.permission === "default") Notification.requestPermission();
-    update((s) => void s.deadlines.push(d));
+    const picks = [...picked.values()];
+    update((s) => {
+      s.deadlines.push(d);
+      for (const p of picks) addToVault(s, p, linksFor(p.concept, d));
+    });
+    if (picks.length) toast(`Saved ${picks.length} link${picks.length === 1 ? "" : "s"} to your vault`, "Tagged with their concepts and linked to this assignment.");
     onCreated(d.id);
   };
 
@@ -99,7 +122,7 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
       {!plan ? (
         <>
           <p className="muted small">
-            Upload or paste the brief. You'll get 4–8 steps with mini-deadlines that say what to work on, never how to solve it.
+            Upload or paste the brief. You'll get small steps spread across the days you can work, each with its own mini-deadline, plus links to learn the concepts involved. Steps say what to work on, never how to solve it.
           </p>
           <div className="row">
             <button onClick={() => fileRef.current?.click()}>
@@ -192,7 +215,7 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
               </div>
             ))}
           </div>
-          {plan.steps.length < 8 && (
+          {plan.steps.length < MAX_STEPS && (
             <button
               className="ghost sm"
               style={{ alignSelf: "flex-start" }}
@@ -219,12 +242,21 @@ export default function BreakdownModal({ onClose, onCreated }: { onClose: () => 
               </ul>
             </div>
           )}
+          {planConcepts.length > 0 && (
+            <div>
+              <h3 style={{ marginBottom: 4 }}>Learn the concepts</h3>
+              <p className="small faint" style={{ marginBottom: 10 }}>
+                Reading, videos and a web search for each concept. Tap Vault on any reading link to save it with this plan, tagged with its concept.
+              </p>
+              <ConceptLinks concepts={planConcepts} picked={picked} onPick={togglePick} />
+            </div>
+          )}
           <div className="row between">
             <button className="ghost" onClick={() => setPlan(null)}>
               Back
             </button>
             <button className="primary" onClick={save}>
-              Save plan
+              Save plan{picked.size ? ` + ${picked.size} link${picked.size === 1 ? "" : "s"}` : ""}
             </button>
           </div>
         </>

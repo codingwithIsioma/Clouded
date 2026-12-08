@@ -10,7 +10,11 @@ A personal study app for cloud engineering students. It runs in your browser, ho
   - Calendar export: an .ics file for Apple Calendar, or a link for Google Calendar.
 - **Plan an assignment:**
   - Upload a PDF or paste the brief, then set your schedule.
-  - Get 4–8 editable steps with mini-deadlines, a requirements checklist and concepts to review.
+  - Get small, editable mini-steps spread across the days you can work, each with its own mini-deadline. There are more steps when you have more time, up to 30.
+  - Each brief task is split into "start" and "finish and check" steps, and each concept gets a short "Learn:" step.
+  - You also get a requirements checklist and concepts to review.
+  - **Learn the concepts:** each concept gets a reading link, plus video and web searches. Reading links are official docs from a checked list, or a real Wikipedia article for anything else.
+  - Tap **Vault** on a link to save it to the Resource Vault, tagged with the concept and linked to the assignment and its steps.
   - Each step has a notes box, and missed steps are rescheduled automatically.
   - Steps say what to work on, never how to solve it.
 - **Error Journal:** log errors with the cause, fix, tags, status and the assignment they came from. Paste a new error to see whether you've hit it before.

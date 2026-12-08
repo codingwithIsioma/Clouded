@@ -4,10 +4,9 @@ import { uid, useStore } from "../store";
 import type { Deadline, ID } from "../types";
 import { agenda, bucketOf, fmtDate, parseQuickAdd, relative, addDays, type AgendaItem, type Bucket } from "../lib/dates";
 import { downloadICS, googleCalendarUrl } from "../lib/ics";
-import { conceptMatches } from "../lib/text";
 import { Empty, Field, Modal, PageHead, Progress, Tags, fromLocalInput, go, toLocalInput, toast } from "../ui";
 import BreakdownModal from "./Breakdown";
-import { ResLink } from "./Vault";
+import { ConceptLinks } from "./Learn";
 
 const BUCKETS: { id: Bucket; label: string }[] = [
   { id: "overdue", label: "Overdue" },
@@ -206,7 +205,6 @@ function DeadlineDetail({ id, onClose }: { id: ID; onClose: () => void }) {
   const [openStep, setOpenStep] = useState<ID | null>(null);
   const edit = (fn: (d: Deadline) => void) => update((s) => fn(s.deadlines.find((x) => x.id === id)!));
   const doneSteps = d.steps.filter((s) => s.done).length;
-  const resFor = (concept: string) => state.resources.filter((r) => conceptMatches(concept, [r.title, r.module, r.notes, ...r.tags], r.tags));
   const allConcepts = [...new Set([...d.concepts, ...d.steps.flatMap((s) => s.concepts)])];
   const errors = state.errors.filter((e) => e.deadlineId === id);
 
@@ -302,25 +300,7 @@ function DeadlineDetail({ id, onClose }: { id: ID; onClose: () => void }) {
                   {openStep === s.id && (
                     <div className="stack" style={{ paddingLeft: 30, width: "100%" }}>
                       <p>{s.focus}</p>
-                      {s.concepts.length > 0 && (
-                        <div className="small">
-                          <span className="muted">Review: </span>
-                          {s.concepts.map((c) => {
-                            const rs = resFor(c);
-                            return (
-                              <span key={c} style={{ marginRight: 10 }}>
-                                {c}
-                                {rs.length > 0 && (
-                                  <a href={`#/vault?q=${encodeURIComponent(c)}`} className="faint">
-                                    {" "}
-                                    ({rs.length} saved)
-                                  </a>
-                                )}
-                              </span>
-                            );
-                          })}
-                        </div>
-                      )}
+                      {s.concepts.length > 0 && <ConceptLinks concepts={s.concepts} deadline={d} />}
                       <Field label="Mini-deadline">
                         <input type="datetime-local" value={toLocalInput(s.due)} onChange={(e) => e.target.value && edit((x) => void (x.steps[i].due = fromLocalInput(e.target.value)))} style={{ maxWidth: 240 }} />
                       </Field>
@@ -358,31 +338,11 @@ function DeadlineDetail({ id, onClose }: { id: ID; onClose: () => void }) {
 
       {allConcepts.length > 0 && (
         <div>
-          <h3 style={{ marginBottom: 8 }}>Concepts to review</h3>
-          <div className="stack" style={{ gap: 6 }}>
-            {allConcepts.map((c) => {
-              const rs = resFor(c);
-              return (
-                <div key={c} className="row small">
-                  <b style={{ fontWeight: 550 }}>{c}</b>
-                  {rs.length ? (
-                    rs.slice(0, 3).map((r) => (
-                      <ResLink key={r.id} r={r} className="tag">
-                        {r.title}
-                      </ResLink>
-                    ))
-                  ) : (
-                    <a className="faint" href={`#/vault?add=1&tags=${encodeURIComponent(c)}`}>
-                      nothing saved yet — add a resource
-                    </a>
-                  )}
-                  <a className="faint" href={`#/explain?topic=${encodeURIComponent(c)}`}>
-                    explain it back →
-                  </a>
-                </div>
-              );
-            })}
-          </div>
+          <h3 style={{ marginBottom: 4 }}>Concepts to review</h3>
+          <p className="small faint" style={{ marginBottom: 10 }}>
+            Read, watch or search each one. Tap Vault to save a link, tagged with the concept and linked to this assignment.
+          </p>
+          <ConceptLinks concepts={allConcepts} deadline={d} explain />
         </div>
       )}
 
